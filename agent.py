@@ -1,25 +1,31 @@
 import os
-import requests
+import threading
+import time
+from flask import Flask
 from openai import OpenAI
+import requests
 
 # ================= CONFIGURATION =================
-# Укажите свои ключи (или задайте их как переменные окружения в Render)
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "YOUR_OPENAI_API_KEY")
 TELEGRAM_BOT_TOKEN = os.getenv(
     "TELEGRAM_BOT_TOKEN", "YOUR_TELEGRAM_BOT_TOKEN"
 )
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "YOUR_TELEGRAM_CHAT_ID")
 
-# Ваши критерии поиска
 MAX_BUDGET = 2200  # CAD в месяц
 MIN_AREA_M2 = 100  # квадратных метров
 # =================================================
 
 client = OpenAI(api_key=OPENAI_API_KEY)
+app = Flask(__name__)
+
+
+@app.route("/")
+def home():
+  return "AI Agent is running and healthy!"
 
 
 def send_telegram_alert(message):
-  """Отправляет уведомление в ваш Telegram-бот"""
   url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
   payload = {"chat_id": TELEGRAM_CHAT_ID, "text": message, "parse_mode": "Markdown"}
   try:
@@ -30,13 +36,12 @@ def send_telegram_alert(message):
 
 
 def evaluate_listing_with_ai(listing_text):
-  """Использует LLM для анализа текста объявления и проверки параметров"""
   prompt = f"""
     Проанализируй текст объявления об аренде коммерческой недвижимости в Монреале.
     Твоя задача — проверить соответствие строгим критериям:
-    1. Максимальная цена: до {MAX_BUDGET} CAD в месяц (включай налоги/доп. платежи, если они указаны).
-    2. Площадь: не менее {MIN_AREA_M2} квадратных метров (100 кв.м ≈ 1076 кв.футов).
-    3. Возможность использования: помещение потенциально подходит для религиозной общины/церкви (нет жестких запретов на шум или собрания людей, это не ресторан или узкоспециализированный склад с ограничениями).
+    1. Максимальная цена: до {MAX_BUDGET} CAD в месяц.
+    2. Площадь: не менее {MIN_AREA_M2} квадратных метров.
+    3. Возможность использования: помещение потенциально подходит для религиозной общины/церкви.
 
     Текст объявления:
     \"\"\"{listing_text}\\"\"\"
@@ -47,19 +52,15 @@ def evaluate_listing_with_ai(listing_text):
         "price_cad": число или null,
         "area_m2": число или null,
         "address": "найденный адрес или 'Не указан'",
-        "reason": "краткое объяснение, почему подходит или нет"
+        "reason": "краткое объяснение"
     }}
     """
-
   try:
     response = client.chat.completions.create(
         model="gpt-4o",
         messages=[{
             "role": "system",
-            "content": (
-                "Ты точный аналитик недвижимости. Отвечай только валидным"
-                " JSON."
-            ),
+            "content": "Ты аналитик недвижимости. Отвечай только валидным JSON.",
         }, {"role": "user", "content": prompt}],
         response_format={"type": "json_object"},
     )
@@ -71,28 +72,36 @@ def evaluate_listing_with_ai(listing_text):
     return {"is_suitable": False}
 
 
-# === ПРИМЕР РАБОТЫ АГЕНТА ===
-if __name__ == "__main__":
+def background_worker():
+  """Фоновый цикл агента"""
+  time.sleep(5)  две секунды на старт сервера
+  print("🤖 AI-агент запущен в фоновом режиме...")
+
+  # Тестовый прогон при старте, чтобы проверить связь с Telegram
   sample_listing = """
         Commercial space for rent in Ahuntsic, Montreal. 
-        Great open space hall, ideal for community or office use. 
+        Great open space hall, ideal for community use. 
         Area: 120 square meters (approx 1290 sq ft). 
         Price: $2,000 / month. 
-        Walking distance to Henri-Bourassa metro station (8 minutes).
+        Walking distance to metro.
     """
-
-  print("🤖 AI-агент анализирует объявление...")
   analysis = evaluate_listing_with_ai(sample_listing)
-
   if analysis.get("is_suitable"):
     alert_text = (
-        "📍 *Найден подходящий объект под церковь!*\n\n"
-        f"🏠 **Адрес:** {analysis.get('address')}\n"
+        "📍 *Тест: Найден объект под церковь!*\n\n"
         f"💰 **Цена:** ${analysis.get('price_cad')} CAD/мес\n"
         f"📐 **Площадь:** {analysis.get('area_m2')} кв.м\n"
         f"💡 **Анализ:** {analysis.get('reason')}"
     )
     send_telegram_alert(alert_text)
-    print("✅ Объект подошел! Уведомление отправлено в Telegram.")
-  else:
-    print(f"❌ Объект отклонен AI. Причина: {analysis.get('reason')}")
+
+
+if __name__ == "__main__":
+  # Запускаем фоновый поток для агента
+  t = threading.Thread(target=background_worker)
+  t.daemon = True
+  t.start()
+
+  # Запускаем легкий веб-сервер, чтобы Render был доволен (нужен для Free tier)
+  port = int(os.environ.get("PORT", 10000))
+  app.run(host="0.0.0.0", port=port)
