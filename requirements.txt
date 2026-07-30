@@ -1,1 +1,4 @@
-pip install requests beautifulsoup4 openai flask
+requests
+beautifulsoup4
+openai
+flask
