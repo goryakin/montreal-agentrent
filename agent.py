@@ -74,7 +74,7 @@ def evaluate_listing_with_ai(listing_text):
 
 def background_worker():
   """Фоновый цикл агента"""
-  time.sleep(5)  две секунды на старт сервера
+  time.sleep(5)
   print("🤖 AI-агент запущен в фоновом режиме...")
 
   # Тестовый прогон при старте, чтобы проверить связь с Telegram
